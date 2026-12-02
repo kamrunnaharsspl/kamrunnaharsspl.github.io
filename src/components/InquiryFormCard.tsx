@@ -25,6 +25,10 @@ export default function InquiryFormCard({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submittedUrl, setSubmittedUrl] = useState<string | null>(null);
+  const [saveWarning, setSaveWarning] = useState<{
+    message: string;
+    debugError?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (selectedApartmentName) {
@@ -80,16 +84,34 @@ export default function InquiryFormCard({
     const cleanMessage = message.trim();
 
     setSubmitting(true);
+    setSaveWarning(null);
     try {
-      await submitInquiry({
+      const saveRes = await submitInquiry({
         name: cleanName,
         mobile: cleanMobile,
         address: cleanAddress,
         flat: chosenFlat,
         message: cleanMessage,
       });
-    } catch {
-      // Proceed to WhatsApp even if saving inquiry fails
+      if (!saveRes.ok) {
+        setSaveWarning({
+          message: saveRes.error || "Inquiry সংরক্ষণ করা যায়নি।",
+          debugError: saveRes.debugError,
+        });
+      }
+    } catch (err) {
+      setSaveWarning({
+        message: "Inquiry সংরক্ষণ করা যায়নি।",
+        debugError:
+          err &&
+          typeof err === "object" &&
+          "debugError" in err &&
+          typeof err.debugError === "string"
+            ? err.debugError
+            : err instanceof Error
+              ? err.message
+              : undefined,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -116,6 +138,7 @@ export default function InquiryFormCard({
 
   const handleReset = () => {
     setSubmittedUrl(null);
+    setSaveWarning(null);
     setName("");
     setMobile("");
     setAddress("");
@@ -136,6 +159,19 @@ export default function InquiryFormCard({
         <p className="text-sm sm:text-base text-white/75 leading-relaxed max-w-md mx-auto mb-6">
           {inquiryForm.successDescription}
         </p>
+
+        {saveWarning && (
+          <div className="bg-red-500/10 border border-red-500/25 rounded-xl px-3.5 py-2.5 text-left max-w-md mx-auto mb-5">
+            <p className="text-xs font-medium text-[#FF8A5B]">
+              {saveWarning.message}
+            </p>
+            {saveWarning.debugError && (
+              <p className="mt-1 text-[11px] text-white/50 font-mono break-all">
+                {saveWarning.debugError}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
           <a

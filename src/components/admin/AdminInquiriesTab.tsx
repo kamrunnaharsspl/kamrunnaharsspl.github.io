@@ -9,10 +9,14 @@ import {
   X,
 } from "lucide-react";
 import { buildWhatsAppUrl } from "../../data/siteData";
-import type { InquiryRecord } from "../../data/siteDataContext";
+import type {
+  InquiriesLoadError,
+  InquiryRecord,
+} from "../../data/siteDataContext";
 
 interface AdminInquiriesTabProps {
   inquiries: InquiryRecord[];
+  inquiriesError?: InquiriesLoadError | null;
   onUpdateStatus: (id: string, status: InquiryRecord["status"]) => Promise<void> | void;
   onRequestDelete: (inquiry: InquiryRecord) => void;
 }
@@ -40,6 +44,7 @@ const STATUS_LABELS: Record<InquiryRecord["status"], string> = {
 
 export default function AdminInquiriesTab({
   inquiries,
+  inquiriesError,
   onUpdateStatus,
   onRequestDelete,
 }: AdminInquiriesTabProps) {
@@ -131,6 +136,20 @@ export default function AdminInquiriesTab({
           </button>
         </div>
       </div>
+
+      {/* Inquiries Load Error */}
+      {inquiriesError && (
+        <div className="bg-red-500/10 border border-red-500/25 rounded-2xl px-4 py-3">
+          <p className="text-sm font-medium text-[#FF8A5B]">
+            {inquiriesError.message}
+          </p>
+          {inquiriesError.debugError && (
+            <p className="mt-1 text-[11px] text-white/55 font-mono break-all">
+              {inquiriesError.debugError}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* List or Empty State */}
       {filtered.length === 0 ? (

@@ -8,7 +8,7 @@ import {
 
 interface AdminSettingsTabProps {
   onSaveSuccess: () => void;
-  onErrorToast: (msg: string) => void;
+  onErrorToast: (msg: string, debugMsg?: string) => void;
   onAfterRestore: () => Promise<void> | void;
   onRequestReset: () => void;
 }
@@ -35,7 +35,12 @@ export default function AdminSettingsTab({
     try {
       const res = await changePassword(newPass, currentPass);
       if (!res.ok) {
-        onErrorToast(res.error || "Password পরিবর্তন করা যায়নি।");
+        onErrorToast(
+          res.error || "Password পরিবর্তন করা যায়নি।",
+          "debugError" in res && typeof res.debugError === "string"
+            ? res.debugError
+            : undefined
+        );
         return;
       }
       setCurrentPass("");
@@ -69,7 +74,10 @@ export default function AdminSettingsTab({
       const res = await restoreBackupJson(text);
       if (!res.ok) {
         onErrorToast(
-          "error" in res && res.error ? res.error : "Restore ব্যর্থ হয়েছে।"
+          "error" in res && res.error ? res.error : "Restore ব্যর্থ হয়েছে।",
+          "debugError" in res && typeof res.debugError === "string"
+            ? res.debugError
+            : undefined
         );
         return;
       }

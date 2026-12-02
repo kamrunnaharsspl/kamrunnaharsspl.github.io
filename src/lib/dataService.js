@@ -54,6 +54,20 @@ export function cloneContent(content) {
   return copy;
 }
 
+function formatSupabaseDebugError(operation, err) {
+  const parts = [];
+  if (err?.message) parts.push(`message: ${err.message}`);
+  if (err?.code) parts.push(`code: ${err.code}`);
+  if (err?.status !== undefined && err?.status !== null) {
+    parts.push(`status: ${err.status}`);
+  }
+  if (err?.details) parts.push(`details: ${err.details}`);
+  if (err?.hint) parts.push(`hint: ${err.hint}`);
+  const detailText =
+    parts.length > 0 ? parts.join(" | ") : String(err || "Unknown error");
+  return `${operation}: ${detailText}`;
+}
+
 export async function getContent() {
   try {
     const { data, error } = await supabase
@@ -62,7 +76,12 @@ export async function getContent() {
       .eq("id", "main")
       .maybeSingle();
 
-    if (error || !data || !data.data) {
+    if (error) {
+      console.error("[getContent select site_content] Supabase error:", error);
+      return cloneContent(defaultSiteData);
+    }
+
+    if (!data || !data.data) {
       return cloneContent(defaultSiteData);
     }
 
@@ -72,27 +91,45 @@ export async function getContent() {
         defaultSiteData.inquiryForm.messageTemplate;
     }
     return merged;
-  } catch {
+  } catch (err) {
+    console.error("[getContent select site_content] Unexpected error:", err);
     return cloneContent(defaultSiteData);
   }
 }
 
-async function requireActiveSession() {
+async function requireActiveSession(operation = "auth getSession") {
   const {
     data: { session },
     error,
   } = await supabase.auth.getSession();
-  if (error || !session) {
-    return null;
+  if (error) {
+    console.error(`[${operation}] Supabase auth session error:`, error);
+    return {
+      session: null,
+      error,
+      debugError: formatSupabaseDebugError(operation, error),
+    };
   }
-  return session;
+  if (!session) {
+    return {
+      session: null,
+      error: null,
+      debugError: `${operation}: No active authenticated session`,
+    };
+  }
+  return { session, error: null, debugError: "" };
 }
 
 export async function saveContent(newData) {
+  const operation = "saveContent upsert site_content";
   try {
-    const session = await requireActiveSession();
-    if (!session) {
-      return { ok: false, error: "অনুগ্রহ করে পুনরায় লগইন করুন।" };
+    const authRes = await requireActiveSession(operation);
+    if (!authRes.session) {
+      return {
+        ok: false,
+        error: "অনুগ্রহ করে পুনরায় লগইন করুন।",
+        debugError: authRes.debugError,
+      };
     }
 
     const cleanData = JSON.parse(JSON.stringify(newData));
@@ -106,15 +143,22 @@ export async function saveContent(newData) {
     );
 
     if (error) {
+      console.error(`[${operation}] Supabase error:`, error);
       return {
         ok: false,
         error: "ডাটা সংরক্ষণ করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।",
+        debugError: formatSupabaseDebugError(operation, error),
       };
     }
 
     return { ok: true };
-  } catch {
-    return { ok: false, error: "ডাটা সংরক্ষণ করতে সমস্যা হয়েছে।" };
+  } catch (err) {
+    console.error(`[${operation}] Unexpected error:`, err);
+    return {
+      ok: false,
+      error: "ডাটা সংরক্ষণ করতে সমস্যা হয়েছে।",
+      debugError: formatSupabaseDebugError(operation, err),
+    };
   }
 }
 
@@ -122,7 +166,12 @@ export async function resetContent() {
   const defaults = cloneContent(defaultSiteData);
   const saveRes = await saveContent(defaults);
   if (!saveRes.ok) {
-    return { ok: false, error: saveRes.error, content: defaults };
+    return {
+      ok: false,
+      error: saveRes.error,
+      debugError: saveRes.debugError,
+      content: defaults,
+    };
   }
   return { ok: true, content: defaults };
 }
@@ -138,13 +187,18 @@ function extractBucketFilePath(publicUrl) {
 }
 
 export async function deleteImage(imageUrl) {
+  const operation = "deleteImage storage site-images";
   try {
     const filePath = extractBucketFilePath(imageUrl);
     if (!filePath) return { ok: true };
 
-    const session = await requireActiveSession();
-    if (!session) {
-      return { ok: false, error: "অনুগ্রহ করে পুনরায় লগইন করুন।" };
+    const authRes = await requireActiveSession(operation);
+    if (!authRes.session) {
+      return {
+        ok: false,
+        error: "অনুগ্রহ করে পুনরায় লগইন করুন।",
+        debugError: authRes.debugError,
+      };
     }
 
     const { error } = await supabase.storage
@@ -152,11 +206,21 @@ export async function deleteImage(imageUrl) {
       .remove([filePath]);
 
     if (error) {
-      return { ok: false, error: "পুরনো ছবিটি স্টোরেজ থেকে সরানো যায়নি।" };
+      console.error(`[${operation}] Supabase error:`, error);
+      return {
+        ok: false,
+        error: "পুরনো ছবিটি স্টোরেজ থেকে সরানো যায়নি।",
+        debugError: formatSupabaseDebugError(operation, error),
+      };
     }
     return { ok: true };
-  } catch {
-    return { ok: false, error: "ছবিটি স্টোরেজ থেকে সরানো যায়নি।" };
+  } catch (err) {
+    console.error(`[${operation}] Unexpected error:`, err);
+    return {
+      ok: false,
+      error: "ছবিটি স্টোরেজ থেকে সরানো যায়নি।",
+      debugError: formatSupabaseDebugError(operation, err),
+    };
   }
 }
 
@@ -223,13 +287,16 @@ export async function uploadImage(
   maxWidth = 1600,
   targetBytes = 200 * 1024
 ) {
+  const operation = "uploadImage storage site-images";
   if (!file || !file.type.startsWith("image/")) {
     throw new Error("অনুগ্রহ করে একটি সঠিক ছবি ফাইল (JPG, PNG, WebP) নির্বাচন করুন।");
   }
 
-  const session = await requireActiveSession();
-  if (!session) {
-    throw new Error("অনুগ্রহ করে পুনরায় লগইন করুন।");
+  const authRes = await requireActiveSession(operation);
+  if (!authRes.session) {
+    const err = new Error("অনুগ্রহ করে পুনরায় লগইন করুন।");
+    err.debugError = authRes.debugError;
+    throw err;
   }
 
   const { blob, mime, ext } = await compressImageToBlob(
@@ -243,16 +310,29 @@ export async function uploadImage(
       : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
   const filePath = `uploads/${Date.now()}-${uniqueSuffix}.${ext}`;
 
-  const { error: uploadError } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .upload(filePath, blob, {
-      contentType: mime,
-      cacheControl: "3600",
-      upsert: false,
-    });
+  try {
+    const { error: uploadError } = await supabase.storage
+      .from(STORAGE_BUCKET)
+      .upload(filePath, blob, {
+        contentType: mime,
+        cacheControl: "3600",
+        upsert: false,
+      });
 
-  if (uploadError) {
-    throw new Error("ছবি আপলোড করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।");
+    if (uploadError) {
+      console.error(`[${operation}] Supabase error:`, uploadError);
+      const err = new Error("ছবি আপলোড করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।");
+      err.debugError = formatSupabaseDebugError(operation, uploadError);
+      throw err;
+    }
+  } catch (err) {
+    if (!err?.debugError) {
+      console.error(`[${operation}] Unexpected error:`, err);
+      const wrapped = new Error("ছবি আপলোড করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।");
+      wrapped.debugError = formatSupabaseDebugError(operation, err);
+      throw wrapped;
+    }
+    throw err;
   }
 
   const { data: publicData } = supabase.storage
@@ -308,9 +388,14 @@ export function validateInquiryForm(form) {
 }
 
 export async function addInquiry(form) {
+  const operation = "addInquiry insert inquiries";
   const validated = validateInquiryForm(form);
   if (!validated.ok) {
-    return { ok: false, error: validated.error };
+    return {
+      ok: false,
+      error: validated.error,
+      debugError: `${operation}: Client validation failed`,
+    };
   }
 
   try {
@@ -327,42 +412,84 @@ export async function addInquiry(form) {
     ]);
 
     if (error) {
-      return { ok: false, error: "Inquiry সংরক্ষণ করা যায়নি।" };
+      console.error(`[${operation}] Supabase error:`, error);
+      return {
+        ok: false,
+        error: "Inquiry সংরক্ষণ করা যায়নি।",
+        debugError: formatSupabaseDebugError(operation, error),
+      };
     }
     return { ok: true };
-  } catch {
-    return { ok: false, error: "Inquiry সংরক্ষণ করা যায়নি।" };
+  } catch (err) {
+    console.error(`[${operation}] Unexpected error:`, err);
+    return {
+      ok: false,
+      error: "Inquiry সংরক্ষণ করা যায়নি।",
+      debugError: formatSupabaseDebugError(operation, err),
+    };
   }
 }
 
 export async function getInquiries() {
+  const operation = "getInquiries select inquiries";
   try {
-    const session = await requireActiveSession();
-    if (!session) return [];
+    const authRes = await requireActiveSession(operation);
+    if (!authRes.session) {
+      return {
+        ok: false,
+        data: [],
+        error: "অনুগ্রহ করে পুনরায় লগইন করুন।",
+        debugError: authRes.debugError,
+      };
+    }
 
     const { data, error } = await supabase
       .from("inquiries")
       .select("id, name, mobile, address, flat, message, status, created_at")
       .order("created_at", { ascending: false });
 
-    if (error || !Array.isArray(data)) return [];
-    return data;
-  } catch {
-    return [];
+    if (error) {
+      console.error(`[${operation}] Supabase error:`, error);
+      return {
+        ok: false,
+        data: [],
+        error: "Inquiry তালিকা লোড করা যায়নি।",
+        debugError: formatSupabaseDebugError(operation, error),
+      };
+    }
+
+    return { ok: true, data: Array.isArray(data) ? data : [] };
+  } catch (err) {
+    console.error(`[${operation}] Unexpected error:`, err);
+    return {
+      ok: false,
+      data: [],
+      error: "Inquiry তালিকা লোড করা যায়নি।",
+      debugError: formatSupabaseDebugError(operation, err),
+    };
   }
 }
 
 export async function updateInquiry(id, status) {
+  const operation = "updateInquiry update inquiries";
   const nextStatus =
     typeof status === "string" ? status : String(status?.status || "");
   if (!VALID_INQUIRY_STATUSES.includes(nextStatus)) {
-    return { ok: false, error: "সঠিক স্ট্যাটাস নির্বাচন করুন।" };
+    return {
+      ok: false,
+      error: "সঠিক স্ট্যাটাস নির্বাচন করুন।",
+      debugError: `${operation}: Invalid status "${nextStatus}"`,
+    };
   }
 
   try {
-    const session = await requireActiveSession();
-    if (!session) {
-      return { ok: false, error: "অনুগ্রহ করে পুনরায় লগইন করুন।" };
+    const authRes = await requireActiveSession(operation);
+    if (!authRes.session) {
+      return {
+        ok: false,
+        error: "অনুগ্রহ করে পুনরায় লগইন করুন।",
+        debugError: authRes.debugError,
+      };
     }
 
     const { error } = await supabase
@@ -371,28 +498,53 @@ export async function updateInquiry(id, status) {
       .eq("id", id);
 
     if (error) {
-      return { ok: false, error: "Inquiry আপডেট করা যায়নি।" };
+      console.error(`[${operation}] Supabase error:`, error);
+      return {
+        ok: false,
+        error: "Inquiry আপডেট করা যায়নি।",
+        debugError: formatSupabaseDebugError(operation, error),
+      };
     }
     return { ok: true };
-  } catch {
-    return { ok: false, error: "Inquiry আপডেট করা যায়নি।" };
+  } catch (err) {
+    console.error(`[${operation}] Unexpected error:`, err);
+    return {
+      ok: false,
+      error: "Inquiry আপডেট করা যায়নি।",
+      debugError: formatSupabaseDebugError(operation, err),
+    };
   }
 }
 
 export async function deleteInquiry(id) {
+  const operation = "deleteInquiry delete inquiries";
   try {
-    const session = await requireActiveSession();
-    if (!session) {
-      return { ok: false, error: "অনুগ্রহ করে পুনরায় লগইন করুন।" };
+    const authRes = await requireActiveSession(operation);
+    if (!authRes.session) {
+      return {
+        ok: false,
+        error: "অনুগ্রহ করে পুনরায় লগইন করুন।",
+        debugError: authRes.debugError,
+      };
     }
 
     const { error } = await supabase.from("inquiries").delete().eq("id", id);
     if (error) {
-      return { ok: false, error: "Inquiry মুছে ফেলা যায়নি।" };
+      console.error(`[${operation}] Supabase error:`, error);
+      return {
+        ok: false,
+        error: "Inquiry মুছে ফেলা যায়নি।",
+        debugError: formatSupabaseDebugError(operation, error),
+      };
     }
     return { ok: true };
-  } catch {
-    return { ok: false, error: "Inquiry মুছে ফেলা যায়নি।" };
+  } catch (err) {
+    console.error(`[${operation}] Unexpected error:`, err);
+    return {
+      ok: false,
+      error: "Inquiry মুছে ফেলা যায়নি।",
+      debugError: formatSupabaseDebugError(operation, err),
+    };
   }
 }
 
@@ -413,6 +565,78 @@ export function getLockoutRemainingSeconds() {
   return remaining > 0 ? remaining : 0;
 }
 
+function classifyLoginError(authError) {
+  const rawMessage = String(authError?.message || "Unknown authentication error");
+  const statusVal =
+    authError?.status !== undefined && authError?.status !== null
+      ? authError.status
+      : "unknown";
+  const codePart = authError?.code ? `, code: ${authError.code}` : "";
+  const debugError = `${rawMessage} (status: ${statusVal}${codePart})`;
+
+  const msgLower = rawMessage.toLowerCase();
+  const codeLower = String(authError?.code || "").toLowerCase();
+  const statusNum = Number(authError?.status);
+
+  if (
+    msgLower.includes("invalid api key") ||
+    msgLower.includes("apikey") ||
+    msgLower.includes("no api key") ||
+    msgLower.includes("invalid jwt") ||
+    statusNum === 401
+  ) {
+    return {
+      category: "config",
+      banglaError: "Supabase কনফিগারেশন সমস্যা: API key সঠিক নয়।",
+      debugError,
+    };
+  }
+
+  if (
+    authError?.name === "AuthRetryableFetchError" ||
+    msgLower.includes("failed to fetch") ||
+    msgLower.includes("network") ||
+    msgLower.includes("load failed") ||
+    statusNum === 0
+  ) {
+    return {
+      category: "network",
+      banglaError: "নেটওয়ার্ক সমস্যা হচ্ছে। অনুগ্রহ করে আপনার ইন্টারনেট সংযোগ পরীক্ষা করুন।",
+      debugError,
+    };
+  }
+
+  if (
+    msgLower.includes("email not confirmed") ||
+    codeLower === "email_not_confirmed"
+  ) {
+    return {
+      category: "unconfirmed",
+      banglaError: "আপনার ইমেইল এখনো কনফার্ম (Verify) করা হয়নি। অনুগ্রহ করে ইমেইল যাচাই করুন।",
+      debugError,
+    };
+  }
+
+  if (
+    msgLower.includes("invalid login credentials") ||
+    msgLower.includes("invalid credentials") ||
+    codeLower === "invalid_credentials" ||
+    statusNum === 400
+  ) {
+    return {
+      category: "credentials",
+      banglaError: "ইমেইল বা পাসওয়ার্ড ভুল",
+      debugError,
+    };
+  }
+
+  return {
+    category: "other",
+    banglaError: "লগইন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
+    debugError,
+  };
+}
+
 export async function login(email, password) {
   const remaining = getLockoutRemainingSeconds();
   if (remaining > 0) {
@@ -421,22 +645,27 @@ export async function login(email, password) {
       locked: true,
       remainingSeconds: remaining,
       error: `অনেকবার ভুল চেষ্টার কারণে ${remaining} সেকেন্ড অপেক্ষা করুন।`,
+      debugError: "",
     };
   }
 
-  const trimmedEmail = String(email || "").trim();
-  if (!trimmedEmail || !password) {
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  const trimmedPassword = String(password || "").trim();
+
+  if (!normalizedEmail || !trimmedPassword) {
     return {
       ok: false,
       locked: false,
       error: "ইমেইল বা পাসওয়ার্ড ভুল",
+      debugError: "Email or password is empty (status: 400)",
     };
   }
 
+  let authError = null;
   try {
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: trimmedEmail,
-      password,
+      email: normalizedEmail,
+      password: trimmedPassword,
     });
 
     if (!error && data.session) {
@@ -447,8 +676,22 @@ export async function login(email, password) {
       }
       return { ok: true, session: data.session };
     }
-  } catch {
-    // fall through to failed attempt tracking
+
+    authError = error || new Error("Authentication failed without session");
+  } catch (err) {
+    authError = err;
+  }
+
+  console.error("Supabase login error:", authError);
+  const classified = classifyLoginError(authError);
+
+  if (classified.category !== "credentials") {
+    return {
+      ok: false,
+      locked: false,
+      error: classified.banglaError,
+      debugError: classified.debugError,
+    };
   }
 
   const state = getLockoutState();
@@ -468,6 +711,7 @@ export async function login(email, password) {
       locked: true,
       remainingSeconds: 30,
       error: "৫ বার ভুল তথ্য দেওয়ায় ৩০ সেকেন্ডের জন্য লগইন স্থগিত করা হয়েছে।",
+      debugError: classified.debugError,
     };
   }
 
@@ -484,7 +728,8 @@ export async function login(email, password) {
     ok: false,
     locked: false,
     attemptsLeft: MAX_WRONG_ATTEMPTS - nextAttempts,
-    error: `ইমেইল বা পাসওয়ার্ড ভুল (${MAX_WRONG_ATTEMPTS - nextAttempts} বার চেষ্টা বাকি)।`,
+    error: `${classified.banglaError} (${MAX_WRONG_ATTEMPTS - nextAttempts} বার চেষ্টা বাকি)।`,
+    debugError: classified.debugError,
   };
 }
 
@@ -492,9 +737,15 @@ export async function getSession() {
   try {
     const {
       data: { session },
+      error,
     } = await supabase.auth.getSession();
+    if (error) {
+      console.error("[getSession auth] Supabase error:", error);
+      return null;
+    }
     return session || null;
-  } catch {
+  } catch (err) {
+    console.error("[getSession auth] Unexpected error:", err);
     return null;
   }
 }
@@ -510,30 +761,43 @@ export function onAuthStateChange(callback) {
 
 export async function logout() {
   try {
-    await supabase.auth.signOut();
-  } catch {
-    // ignore
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      console.error("[logout signOut] Supabase error:", error);
+    }
+  } catch (err) {
+    console.error("[logout signOut] Unexpected error:", err);
   }
 }
 
 export async function changePassword(newPassword, currentPassword = "") {
+  const operation = "changePassword updateUser";
   if (!newPassword || newPassword.length < 6) {
     return { ok: false, error: "নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।" };
   }
 
   try {
-    const session = await requireActiveSession();
-    if (!session || !session.user?.email) {
-      return { ok: false, error: "অনুগ্রহ করে পুনরায় লগইন করুন।" };
+    const authRes = await requireActiveSession(operation);
+    if (!authRes.session || !authRes.session.user?.email) {
+      return {
+        ok: false,
+        error: "অনুগ্রহ করে পুনরায় লগইন করুন।",
+        debugError: authRes.debugError,
+      };
     }
 
     if (currentPassword) {
       const { error: verifyError } = await supabase.auth.signInWithPassword({
-        email: session.user.email,
+        email: authRes.session.user.email,
         password: currentPassword,
       });
       if (verifyError) {
-        return { ok: false, error: "বর্তমান পাসওয়ার্ড সঠিক নয়।" };
+        console.error(`[${operation} verify] Supabase error:`, verifyError);
+        return {
+          ok: false,
+          error: "বর্তমান পাসওয়ার্ড সঠিক নয়।",
+          debugError: formatSupabaseDebugError(operation, verifyError),
+        };
       }
     }
 
@@ -542,26 +806,36 @@ export async function changePassword(newPassword, currentPassword = "") {
     });
 
     if (error) {
+      console.error(`[${operation}] Supabase error:`, error);
       return {
         ok: false,
         error: "পাসওয়ার্ড পরিবর্তন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
+        debugError: formatSupabaseDebugError(operation, error),
       };
     }
 
     return { ok: true };
-  } catch {
-    return { ok: false, error: "পাসওয়ার্ড পরিবর্তন করা যায়নি।" };
+  } catch (err) {
+    console.error(`[${operation}] Unexpected error:`, err);
+    return {
+      ok: false,
+      error: "পাসওয়ার্ড পরিবর্তন করা যায়নি।",
+      debugError: formatSupabaseDebugError(operation, err),
+    };
   }
 }
 
 export async function exportBackupJson() {
-  const [content, inquiries] = await Promise.all([getContent(), getInquiries()]);
+  const [content, inquiriesRes] = await Promise.all([
+    getContent(),
+    getInquiries(),
+  ]);
   return JSON.stringify(
     {
       version: 3,
       exportedAt: new Date().toISOString(),
       content,
-      inquiries,
+      inquiries: inquiriesRes.data || [],
     },
     null,
     2
@@ -583,11 +857,20 @@ export async function restoreBackupJson(rawText) {
 
     const saveRes = await saveContent(mergedContent);
     if (!saveRes.ok) {
-      return { ok: false, error: saveRes.error || "Restore ব্যর্থ হয়েছে।" };
+      return {
+        ok: false,
+        error: saveRes.error || "Restore ব্যর্থ হয়েছে।",
+        debugError: saveRes.debugError,
+      };
     }
 
     return { ok: true, content: mergedContent };
-  } catch {
-    return { ok: false, error: "JSON ফাইল পড়া যায়নি।" };
+  } catch (err) {
+    console.error("[restoreBackupJson] Error:", err);
+    return {
+      ok: false,
+      error: "JSON ফাইল পড়া যায়নি।",
+      debugError: formatSupabaseDebugError("restoreBackupJson", err),
+    };
   }
 }

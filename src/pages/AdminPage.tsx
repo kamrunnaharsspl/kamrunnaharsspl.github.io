@@ -74,6 +74,7 @@ export default function AdminPage() {
     data,
     contentLoaded,
     inquiries,
+    inquiriesError,
     saveSiteContent,
     resetSiteContent,
     modifyInquiry,
@@ -103,6 +104,7 @@ export default function AdminPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loggingIn, setLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState("");
+  const [loginDebugError, setLoginDebugError] = useState("");
   const [lockoutSeconds, setLockoutSeconds] = useState<number>(() =>
     getLockoutRemainingSeconds()
   );
@@ -113,9 +115,11 @@ export default function AdminPage() {
   const [draft, setDraft] = useState<SiteDataType>(() => cloneContent(data));
   const [saving, setSaving] = useState(false);
   const hasSyncedLoadedData = useRef(false);
-  const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(
-    null
-  );
+  const [toast, setToast] = useState<{
+    type: "success" | "error";
+    text: string;
+    debugText?: string;
+  } | null>(null);
   const [confirmState, setConfirmState] = useState<{
     isOpen: boolean;
     title: string;
@@ -178,16 +182,22 @@ export default function AdminPage() {
       setLockoutSeconds(rem);
       if (rem <= 0) {
         setLoginError("");
+        setLoginDebugError("");
       }
     }, 1000);
     return () => clearInterval(timer);
   }, [lockoutSeconds]);
 
-  const showToast = (type: "success" | "error", text: string) => {
-    setToast({ type, text });
+  const showToast = (
+    type: "success" | "error",
+    text: string,
+    debugText?: string
+  ) => {
+    setToast({ type, text, debugText });
+    const duration = type === "error" && debugText ? 7000 : 3500;
     setTimeout(() => {
       setToast((prev) => (prev?.text === text ? null : prev));
-    }, 3500);
+    }, duration);
   };
 
   const openConfirm = (opts: {
@@ -214,11 +224,17 @@ export default function AdminPage() {
       const res = await login(email, password);
       if (res.ok) {
         setLoginError("");
+        setLoginDebugError("");
         setDraft(cloneContent(data));
         setAuthenticated(true);
         void refreshInquiries();
       } else {
         setLoginError(res.error || adminPage.invalidCredentialsError);
+        setLoginDebugError(
+          "debugError" in res && typeof res.debugError === "string"
+            ? res.debugError
+            : ""
+        );
         if (res.locked && res.remainingSeconds) {
           setLockoutSeconds(res.remainingSeconds);
         }
@@ -245,7 +261,7 @@ export default function AdminPage() {
       if (res.ok) {
         showToast("success", adminPage.saveSuccessMessage);
       } else {
-        showToast("error", res.error || "সংরক্ষণ করা যায়নি।");
+        showToast("error", res.error || "সংরক্ষণ করা যায়নি।", res.debugError);
       }
     } finally {
       setSaving(false);
@@ -271,7 +287,18 @@ export default function AdminPage() {
         },
       }));
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "ছবি আপলোড করা যায়নি।");
+      const debugMsg =
+        err &&
+        typeof err === "object" &&
+        "debugError" in err &&
+        typeof err.debugError === "string"
+          ? err.debugError
+          : undefined;
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "ছবি আপলোড করা যায়নি।",
+        debugMsg
+      );
     }
   };
 
@@ -402,11 +429,18 @@ export default function AdminPage() {
                 </div>
 
                 {(loginError || lockoutSeconds > 0) && (
-                  <p className="text-xs font-medium text-[#FF8A5B] bg-red-500/10 border border-red-500/25 rounded-xl px-3.5 py-2.5">
-                    {lockoutSeconds > 0
-                      ? `লগইন সাময়িকভাবে স্থগিত: ${lockoutSeconds} সেকেন্ড অপেক্ষা করুন।`
-                      : loginError}
-                  </p>
+                  <div className="bg-red-500/10 border border-red-500/25 rounded-xl px-3.5 py-2.5">
+                    <p className="text-xs font-medium text-[#FF8A5B]">
+                      {lockoutSeconds > 0
+                        ? `লগইন সাময়িকভাবে স্থগিত: ${lockoutSeconds} সেকেন্ড অপেক্ষা করুন।`
+                        : loginError}
+                    </p>
+                    {loginDebugError && (
+                      <p className="mt-1 text-[11px] text-white/50 font-mono break-all">
+                        {loginDebugError}
+                      </p>
+                    )}
+                  </div>
                 )}
 
                 <button
@@ -536,16 +570,23 @@ export default function AdminPage() {
 
       {/* Green / Error Toast */}
       {toast && (
-        <div className="fixed top-20 right-4 sm:right-6 z-50">
+        <div className="fixed top-20 right-4 sm:right-6 z-50 max-w-md">
           <div
-            className={`flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-xl border text-sm font-semibold ${
+            className={`flex items-start gap-2.5 px-4 py-3 rounded-xl shadow-xl border text-sm font-semibold ${
               toast.type === "success"
                 ? "bg-emerald-950/95 border-emerald-500 text-emerald-200"
                 : "bg-red-950/95 border-red-500 text-red-200"
             }`}
           >
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{toast.text}</span>
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p>{toast.text}</p>
+              {toast.debugText && (
+                <p className="mt-1 text-[11px] font-normal text-white/60 font-mono break-all">
+                  {toast.debugText}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -790,7 +831,7 @@ export default function AdminPage() {
             <AdminApartmentsTab
               draft={draft}
               setDraft={setDraft}
-              onErrorToast={(msg) => showToast("error", msg)}
+              onErrorToast={(msg, debugMsg) => showToast("error", msg, debugMsg)}
               onRequestConfirm={openConfirm}
             />
           )}
@@ -1083,9 +1124,17 @@ export default function AdminPage() {
                                       };
                                     });
                                   } catch (err) {
+                                    const debugMsg =
+                                      err &&
+                                      typeof err === "object" &&
+                                      "debugError" in err &&
+                                      typeof err.debugError === "string"
+                                        ? err.debugError
+                                        : undefined;
                                     showToast(
                                       "error",
-                                      err instanceof Error ? err.message : "ছবি আপলোড ব্যর্থ।"
+                                      err instanceof Error ? err.message : "ছবি আপলোড ব্যর্থ।",
+                                      debugMsg
                                     );
                                   }
                                 }}
@@ -1138,12 +1187,13 @@ export default function AdminPage() {
           {activeTab === "inquiries" && (
             <AdminInquiriesTab
               inquiries={inquiries}
+              inquiriesError={inquiriesError}
               onUpdateStatus={async (id, status) => {
                 const res = await modifyInquiry(id, status);
                 if (res.ok) {
                   showToast("success", adminPage.saveSuccessMessage);
                 } else {
-                  showToast("error", res.error || "আপডেট করা যায়নি।");
+                  showToast("error", res.error || "আপডেট করা যায়নি।", res.debugError);
                 }
               }}
               onRequestDelete={(inq) =>
@@ -1155,7 +1205,7 @@ export default function AdminPage() {
                       if (res.ok) {
                         showToast("success", adminPage.saveSuccessMessage);
                       } else {
-                        showToast("error", res.error || "মুছে ফেলা যায়নি।");
+                        showToast("error", res.error || "মুছে ফেলা যায়নি।", res.debugError);
                       }
                     });
                   },
@@ -1168,7 +1218,7 @@ export default function AdminPage() {
           {activeTab === "settings" && (
             <AdminSettingsTab
               onSaveSuccess={() => showToast("success", adminPage.saveSuccessMessage)}
-              onErrorToast={(msg) => showToast("error", msg)}
+              onErrorToast={(msg, debugMsg) => showToast("error", msg, debugMsg)}
               onAfterRestore={async () => {
                 hasSyncedLoadedData.current = false;
                 await refreshAll();
@@ -1185,7 +1235,7 @@ export default function AdminPage() {
                         void refreshAll();
                         showToast("success", adminPage.saveSuccessMessage);
                       } else {
-                        showToast("error", res.error || "রিসেট করা যায়নি।");
+                        showToast("error", res.error || "রিসেট করা যায়নি।", res.debugError);
                       }
                     });
                   },

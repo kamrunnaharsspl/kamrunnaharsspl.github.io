@@ -32,15 +32,22 @@ export interface InquiryRecord {
   created_at: string;
 }
 
-interface SaveResult {
+export interface SaveResult {
   ok: boolean;
   error?: string;
+  debugError?: string;
+}
+
+export interface InquiriesLoadError {
+  message: string;
+  debugError?: string;
 }
 
 interface SiteDataContextValue {
   data: SiteDataType;
   contentLoaded: boolean;
   inquiries: InquiryRecord[];
+  inquiriesError: InquiriesLoadError | null;
   saveSiteContent: (next: SiteDataType) => Promise<SaveResult>;
   resetSiteContent: () => Promise<SaveResult>;
   submitInquiry: (input: {
@@ -78,6 +85,8 @@ export function SiteDataProvider({ children }: { children: ReactNode }) {
   );
   const [contentLoaded, setContentLoaded] = useState(false);
   const [inquiries, setInquiries] = useState<InquiryRecord[]>([]);
+  const [inquiriesError, setInquiriesError] =
+    useState<InquiriesLoadError | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -110,21 +119,40 @@ export function SiteDataProvider({ children }: { children: ReactNode }) {
   }, [data.customization?.accentColor, data.customization?.animationsEnabled]);
 
   const refreshInquiries = useCallback(async () => {
-    const list = await getInquiries();
-    setInquiries(list);
+    const res = await getInquiries();
+    if (res.ok) {
+      setInquiries(res.data);
+      setInquiriesError(null);
+    } else {
+      setInquiries([]);
+      setInquiriesError({
+        message: res.error || "Inquiry তালিকা লোড করা যায়নি।",
+        debugError: res.debugError,
+      });
+    }
   }, []);
 
   const refreshAll = useCallback(async () => {
-    const [nextContent, nextInquiries] = await Promise.all([
+    const [nextContent, inquiriesRes] = await Promise.all([
       getContent(),
       getInquiries(),
     ]);
     setData(nextContent);
-    setInquiries(nextInquiries);
+    if (inquiriesRes.ok) {
+      setInquiries(inquiriesRes.data);
+      setInquiriesError(null);
+    } else {
+      setInquiries([]);
+      setInquiriesError({
+        message: inquiriesRes.error || "Inquiry তালিকা লোড করা যায়নি।",
+        debugError: inquiriesRes.debugError,
+      });
+    }
   }, []);
 
   const clearInquiries = useCallback(() => {
     setInquiries([]);
+    setInquiriesError(null);
   }, []);
 
   const saveSiteContent = async (next: SiteDataType): Promise<SaveResult> => {
@@ -132,7 +160,7 @@ export function SiteDataProvider({ children }: { children: ReactNode }) {
     if (res.ok) {
       setData(cloneContent(next));
     }
-    return res;
+    return { ok: res.ok, error: res.error, debugError: res.debugError };
   };
 
   const resetSiteContent = async (): Promise<SaveResult> => {
@@ -140,7 +168,7 @@ export function SiteDataProvider({ children }: { children: ReactNode }) {
     if (res.ok) {
       setData(res.content);
     }
-    return { ok: res.ok, error: res.error };
+    return { ok: res.ok, error: res.error, debugError: res.debugError };
   };
 
   const submitInquiry = async (input: {
@@ -151,7 +179,7 @@ export function SiteDataProvider({ children }: { children: ReactNode }) {
     message: string;
   }): Promise<SaveResult> => {
     const res = await addInquiry(input);
-    return { ok: res.ok, error: res.error };
+    return { ok: res.ok, error: res.error, debugError: res.debugError };
   };
 
   const modifyInquiry = async (
@@ -164,7 +192,7 @@ export function SiteDataProvider({ children }: { children: ReactNode }) {
         prev.map((item) => (item.id === id ? { ...item, status } : item))
       );
     }
-    return { ok: res.ok, error: res.error };
+    return { ok: res.ok, error: res.error, debugError: res.debugError };
   };
 
   const removeInquiry = async (id: string): Promise<SaveResult> => {
@@ -172,7 +200,7 @@ export function SiteDataProvider({ children }: { children: ReactNode }) {
     if (res.ok) {
       setInquiries((prev) => prev.filter((item) => item.id !== id));
     }
-    return { ok: res.ok, error: res.error };
+    return { ok: res.ok, error: res.error, debugError: res.debugError };
   };
 
   const animEnabled = data.customization?.animationsEnabled !== false;
@@ -183,6 +211,7 @@ export function SiteDataProvider({ children }: { children: ReactNode }) {
         data,
         contentLoaded,
         inquiries,
+        inquiriesError,
         saveSiteContent,
         resetSiteContent,
         submitInquiry,

@@ -13,7 +13,7 @@ import { deleteImage, uploadImage } from "../../lib/dataService";
 interface AdminApartmentsTabProps {
   draft: SiteDataType;
   setDraft: React.Dispatch<React.SetStateAction<SiteDataType>>;
-  onErrorToast: (msg: string) => void;
+  onErrorToast: (msg: string, debugMsg?: string) => void;
   onRequestConfirm: (opts: {
     title: string;
     description: string;
@@ -128,7 +128,17 @@ export default function AdminApartmentsTab({
       nextImages[slotIdx] = publicUrl;
       updateApartment({ images: nextImages.slice(0, 3) });
     } catch (err) {
-      onErrorToast(err instanceof Error ? err.message : "ছবি আপলোড করা যায়নি।");
+      const debugMsg =
+        err &&
+        typeof err === "object" &&
+        "debugError" in err &&
+        typeof err.debugError === "string"
+          ? err.debugError
+          : undefined;
+      onErrorToast(
+        err instanceof Error ? err.message : "ছবি আপলোড করা যায়নি।",
+        debugMsg
+      );
     }
   };
 
