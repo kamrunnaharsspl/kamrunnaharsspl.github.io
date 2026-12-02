@@ -1,0 +1,262 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { CheckCircle2, MessageCircle, RotateCcw } from "lucide-react";
+import { buildWhatsAppUrl } from "../data/siteData";
+import { useSiteData } from "../data/siteDataContext";
+
+interface InquiryFormCardProps {
+  selectedApartmentName?: string;
+}
+
+export default function InquiryFormCard({
+  selectedApartmentName,
+}: InquiryFormCardProps) {
+  const { data, submitInquiry } = useSiteData();
+  const { inquiryForm, flatSection, contactConfig } = data;
+  const apartments = flatSection.apartments || [];
+  const defaultApartmentName = apartments[0]?.name || "";
+
+  const [name, setName] = useState("");
+  const [mobile, setMobile] = useState("");
+  const [address, setAddress] = useState("");
+  const [flatName, setFlatName] = useState(
+    selectedApartmentName || defaultApartmentName
+  );
+  const [message, setMessage] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submittedUrl, setSubmittedUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (selectedApartmentName) {
+      setFlatName(selectedApartmentName);
+    } else if (!flatName && defaultApartmentName) {
+      setFlatName(defaultApartmentName);
+    }
+  }, [selectedApartmentName, defaultApartmentName, flatName]);
+
+  const validate = () => {
+    const nextErrors: Record<string, string> = {};
+    if (!name.trim()) {
+      nextErrors.name = inquiryForm.validation.nameRequired;
+    }
+
+    const cleanDigits = mobile.replace(/[\s\-+]/g, "");
+    if (!cleanDigits) {
+      nextErrors.mobile = inquiryForm.validation.mobileRequired;
+    } else if (!/^(88)?01[3-9]\d{8}$/.test(cleanDigits)) {
+      nextErrors.mobile = inquiryForm.validation.mobileInvalid;
+    }
+
+    if (!address.trim()) {
+      nextErrors.address = inquiryForm.validation.addressRequired;
+    }
+
+    setErrors(nextErrors);
+    return Object.keys(nextErrors).length === 0;
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!validate()) return;
+
+    const chosenFlat = flatName || defaultApartmentName;
+
+    submitInquiry({
+      name: name.trim(),
+      mobile: mobile.trim(),
+      address: address.trim(),
+      apartmentName: chosenFlat,
+      message: message.trim(),
+    });
+
+    const compiledText = inquiryForm.messageTemplate({
+      name: name.trim(),
+      mobile: mobile.trim(),
+      address: address.trim(),
+      flatName: chosenFlat,
+      message: message.trim(),
+    });
+
+    const waUrl = buildWhatsAppUrl(contactConfig.whatsappNumber, compiledText);
+    setSubmittedUrl(waUrl);
+
+    const link = document.createElement("a");
+    link.href = waUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleReset = () => {
+    setSubmittedUrl(null);
+    setName("");
+    setMobile("");
+    setAddress("");
+    setMessage("");
+    setErrors({});
+  };
+
+  if (submittedUrl) {
+    return (
+      <div className="bg-[#141414] rounded-2xl border border-[var(--site-accent)]/40 p-6 sm:p-8 text-center">
+        <div className="w-12 h-12 rounded-full bg-[var(--site-accent)]/15 text-[var(--site-accent)] flex items-center justify-center mx-auto mb-4">
+          <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
+        </div>
+
+        <h4 className="text-xl font-bold text-white mb-2">
+          {inquiryForm.successTitle}
+        </h4>
+        <p className="text-sm sm:text-base text-white/75 leading-relaxed max-w-md mx-auto mb-6">
+          {inquiryForm.successDescription}
+        </p>
+
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+          <a
+            href={submittedUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm sm:text-base font-bold text-white bg-[var(--site-accent)] rounded-xl hover:bg-[var(--site-accent-hover)] transition-colors"
+          >
+            <MessageCircle className="w-4 h-4" aria-hidden="true" />
+            <span>{inquiryForm.openWhatsAppCta}</span>
+          </a>
+
+          <button
+            type="button"
+            onClick={handleReset}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-semibold text-white bg-[#1C1C1C] border border-white/15 rounded-xl hover:border-white/40 transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+            <span>{inquiryForm.resetLabel}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label
+            htmlFor="inquiry-name"
+            className="block text-sm font-semibold text-white/90 mb-1.5"
+          >
+            {inquiryForm.fields.nameLabel}
+          </label>
+          <input
+            id="inquiry-name"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={inquiryForm.fields.namePlaceholder}
+            className="w-full px-4 py-3 text-sm sm:text-base bg-[#141414] border border-white/15 rounded-xl text-white placeholder:text-white/35 focus:border-[var(--site-accent)] transition-colors"
+          />
+          {errors.name && (
+            <p className="mt-1 text-xs font-medium text-[#FF8A5B]">{errors.name}</p>
+          )}
+        </div>
+
+        <div>
+          <label
+            htmlFor="inquiry-mobile"
+            className="block text-sm font-semibold text-white/90 mb-1.5"
+          >
+            {inquiryForm.fields.mobileLabel}
+          </label>
+          <input
+            id="inquiry-mobile"
+            type="tel"
+            inputMode="tel"
+            value={mobile}
+            onChange={(e) => setMobile(e.target.value)}
+            placeholder={inquiryForm.fields.mobilePlaceholder}
+            className="w-full px-4 py-3 text-sm sm:text-base bg-[#141414] border border-white/15 rounded-xl text-white placeholder:text-white/35 focus:border-[var(--site-accent)] transition-colors tabular-nums"
+          />
+          {errors.mobile && (
+            <p className="mt-1 text-xs font-medium text-[#FF8A5B]">{errors.mobile}</p>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label
+            htmlFor="inquiry-address"
+            className="block text-sm font-semibold text-white/90 mb-1.5"
+          >
+            {inquiryForm.fields.addressLabel}
+          </label>
+          <input
+            id="inquiry-address"
+            type="text"
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder={inquiryForm.fields.addressPlaceholder}
+            className="w-full px-4 py-3 text-sm sm:text-base bg-[#141414] border border-white/15 rounded-xl text-white placeholder:text-white/35 focus:border-[var(--site-accent)] transition-colors"
+          />
+          {errors.address && (
+            <p className="mt-1 text-xs font-medium text-[#FF8A5B]">{errors.address}</p>
+          )}
+        </div>
+
+        <div>
+          <label
+            htmlFor="inquiry-flat"
+            className="block text-sm font-semibold text-white/90 mb-1.5"
+          >
+            {inquiryForm.fields.flatLabel}
+          </label>
+          {apartments.length > 1 ? (
+            <select
+              id="inquiry-flat"
+              value={flatName}
+              onChange={(e) => setFlatName(e.target.value)}
+              className="w-full px-4 py-3 text-sm sm:text-base bg-[#141414] border border-white/15 rounded-xl text-white focus:border-[var(--site-accent)] transition-colors cursor-pointer"
+            >
+              {apartments.map((apt) => (
+                <option key={apt.id} value={apt.name}>
+                  {apt.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              id="inquiry-flat"
+              type="text"
+              readOnly
+              value={flatName || defaultApartmentName}
+              className="w-full px-4 py-3 text-sm sm:text-base bg-[#141414]/60 border border-white/15 rounded-xl text-white/90 cursor-default"
+            />
+          )}
+        </div>
+      </div>
+
+      <div>
+        <label
+          htmlFor="inquiry-message"
+          className="block text-sm font-semibold text-white/90 mb-1.5"
+        >
+          {inquiryForm.fields.messageLabel}
+        </label>
+        <textarea
+          id="inquiry-message"
+          rows={3}
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          placeholder={inquiryForm.fields.messagePlaceholder}
+          className="w-full px-4 py-3 text-sm sm:text-base bg-[#141414] border border-white/15 rounded-xl text-white placeholder:text-white/35 focus:border-[var(--site-accent)] transition-colors resize-y"
+        />
+      </div>
+
+      <button
+        type="submit"
+        className="w-full inline-flex items-center justify-center gap-2 px-6 py-4 text-sm sm:text-base font-bold text-white bg-[var(--site-accent)] rounded-xl hover:bg-[var(--site-accent-hover)] transition-colors cursor-pointer"
+      >
+        <MessageCircle className="w-4 h-4" aria-hidden="true" />
+        <span>{inquiryForm.submitLabel}</span>
+      </button>
+    </form>
+  );
+}
