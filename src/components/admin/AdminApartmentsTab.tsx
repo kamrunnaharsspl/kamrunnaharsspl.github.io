@@ -8,7 +8,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { SiteDataType } from "../../data/siteDataContext";
-import { uploadImage } from "../../lib/dataService";
+import { deleteImage, uploadImage } from "../../lib/dataService";
 
 interface AdminApartmentsTabProps {
   draft: SiteDataType;
@@ -96,6 +96,7 @@ export default function AdminApartmentsTab({
       title: "অ্যাপার্টমেন্ট মুছে ফেলুন",
       description: `আপনি কি নিশ্চিত "${target.name}" মুছে ফেলতে চান?`,
       onConfirm: () => {
+        void Promise.all((target.images || []).map((url) => deleteImage(url)));
         setDraft((prev) => {
           const list = [...(prev.flatSection.apartments || [])];
           list.splice(idx, 1);
@@ -120,10 +121,11 @@ export default function AdminApartmentsTab({
     e.target.value = "";
     if (!file || !current) return;
     try {
-      const dataUrl = await uploadImage(file, 1600, 200 * 1024);
+      const oldUrl = current.images?.[slotIdx] || "";
+      const publicUrl = await uploadImage(file, oldUrl, 1600, 200 * 1024);
       const nextImages = [...(current.images || ["", ""])];
       while (nextImages.length <= slotIdx) nextImages.push("");
-      nextImages[slotIdx] = dataUrl;
+      nextImages[slotIdx] = publicUrl;
       updateApartment({ images: nextImages.slice(0, 3) });
     } catch (err) {
       onErrorToast(err instanceof Error ? err.message : "ছবি আপলোড করা যায়নি।");
@@ -136,6 +138,10 @@ export default function AdminApartmentsTab({
       title: "ছবি মুছে ফেলুন",
       description: `আপনি কি নিশ্চিত Image Slot ${slotIdx + 1} এর ছবিটি মুছে ফেলতে চান?`,
       onConfirm: () => {
+        const oldUrl = current.images?.[slotIdx] || "";
+        if (oldUrl) {
+          void deleteImage(oldUrl);
+        }
         const nextImages = [...(current.images || ["", ""])];
         nextImages[slotIdx] = "";
         updateApartment({ images: nextImages });

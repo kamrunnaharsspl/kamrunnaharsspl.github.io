@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useState,
@@ -9,6 +10,7 @@ import { MotionConfig } from "motion/react";
 import defaultSiteData from "./siteData";
 import {
   addInquiry,
+  cloneContent,
   deleteInquiry,
   getContent,
   getInquiries,
@@ -24,10 +26,10 @@ export interface InquiryRecord {
   name: string;
   mobile: string;
   address: string;
-  apartmentName: string;
+  flat: string;
   message: string;
-  status: "New" | "Contacted" | "Closed";
-  createdAt: string;
+  status: "new" | "contacted" | "closed";
+  created_at: string;
 }
 
 interface SaveResult {
@@ -37,19 +39,25 @@ interface SaveResult {
 
 interface SiteDataContextValue {
   data: SiteDataType;
+  contentLoaded: boolean;
   inquiries: InquiryRecord[];
-  saveSiteContent: (next: SiteDataType) => SaveResult;
-  resetSiteContent: () => void;
+  saveSiteContent: (next: SiteDataType) => Promise<SaveResult>;
+  resetSiteContent: () => Promise<SaveResult>;
   submitInquiry: (input: {
     name: string;
     mobile: string;
     address: string;
-    apartmentName: string;
+    flat: string;
     message: string;
-  }) => SaveResult;
-  modifyInquiry: (id: string, patch: Partial<InquiryRecord>) => SaveResult;
-  removeInquiry: (id: string) => SaveResult;
-  refreshAll: () => void;
+  }) => Promise<SaveResult>;
+  modifyInquiry: (
+    id: string,
+    status: InquiryRecord["status"]
+  ) => Promise<SaveResult>;
+  removeInquiry: (id: string) => Promise<SaveResult>;
+  refreshInquiries: () => Promise<void>;
+  refreshAll: () => Promise<void>;
+  clearInquiries: () => void;
 }
 
 function darkenHex(hex: string, amount = 22): string {
@@ -65,10 +73,27 @@ function darkenHex(hex: string, amount = 22): string {
 const SiteDataContext = createContext<SiteDataContextValue | null>(null);
 
 export function SiteDataProvider({ children }: { children: ReactNode }) {
-  const [data, setData] = useState<SiteDataType>(() => getContent());
-  const [inquiries, setInquiries] = useState<InquiryRecord[]>(() =>
-    getInquiries()
+  const [data, setData] = useState<SiteDataType>(() =>
+    cloneContent(defaultSiteData)
   );
+  const [contentLoaded, setContentLoaded] = useState(false);
+  const [inquiries, setInquiries] = useState<InquiryRecord[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    getContent()
+      .then((loaded) => {
+        if (active && loaded) {
+          setData(loaded);
+        }
+      })
+      .finally(() => {
+        if (active) setContentLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const accent = data.customization?.accentColor || "#E8591A";
@@ -84,64 +109,70 @@ export function SiteDataProvider({ children }: { children: ReactNode }) {
     }
   }, [data.customization?.accentColor, data.customization?.animationsEnabled]);
 
-  useEffect(() => {
-    const onStorage = () => {
-      setData(getContent());
-      setInquiries(getInquiries());
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+  const refreshInquiries = useCallback(async () => {
+    const list = await getInquiries();
+    setInquiries(list);
   }, []);
 
-  const saveSiteContent = (next: SiteDataType): SaveResult => {
-    const res = saveContent(next);
+  const refreshAll = useCallback(async () => {
+    const [nextContent, nextInquiries] = await Promise.all([
+      getContent(),
+      getInquiries(),
+    ]);
+    setData(nextContent);
+    setInquiries(nextInquiries);
+  }, []);
+
+  const clearInquiries = useCallback(() => {
+    setInquiries([]);
+  }, []);
+
+  const saveSiteContent = async (next: SiteDataType): Promise<SaveResult> => {
+    const res = await saveContent(next);
     if (res.ok) {
-      setData(getContent());
+      setData(cloneContent(next));
     }
     return res;
   };
 
-  const resetSiteContent = () => {
-    const reset = resetContent();
-    setData(reset);
+  const resetSiteContent = async (): Promise<SaveResult> => {
+    const res = await resetContent();
+    if (res.ok) {
+      setData(res.content);
+    }
+    return { ok: res.ok, error: res.error };
   };
 
-  const submitInquiry = (input: {
+  const submitInquiry = async (input: {
     name: string;
     mobile: string;
     address: string;
-    apartmentName: string;
+    flat: string;
     message: string;
-  }): SaveResult => {
-    const res = addInquiry(input);
-    if (res.ok && res.inquiries) {
-      setInquiries(res.inquiries);
-    }
+  }): Promise<SaveResult> => {
+    const res = await addInquiry(input);
     return { ok: res.ok, error: res.error };
   };
 
-  const modifyInquiry = (
+  const modifyInquiry = async (
     id: string,
-    patch: Partial<InquiryRecord>
-  ): SaveResult => {
-    const res = updateInquiry(id, patch);
-    if (res.ok && res.inquiries) {
-      setInquiries(res.inquiries);
+    status: InquiryRecord["status"]
+  ): Promise<SaveResult> => {
+    const res = await updateInquiry(id, status);
+    if (res.ok) {
+      setInquiries((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, status } : item))
+      );
     }
     return { ok: res.ok, error: res.error };
   };
 
-  const removeInquiry = (id: string): SaveResult => {
-    const res = deleteInquiry(id);
-    if (res.ok && res.inquiries) {
-      setInquiries(res.inquiries);
+  const removeInquiry = async (id: string): Promise<SaveResult> => {
+    const res = await deleteInquiry(id);
+    if (res.ok) {
+      setInquiries((prev) => prev.filter((item) => item.id !== id));
     }
     return { ok: res.ok, error: res.error };
-  };
-
-  const refreshAll = () => {
-    setData(getContent());
-    setInquiries(getInquiries());
   };
 
   const animEnabled = data.customization?.animationsEnabled !== false;
@@ -150,13 +181,16 @@ export function SiteDataProvider({ children }: { children: ReactNode }) {
     <SiteDataContext.Provider
       value={{
         data,
+        contentLoaded,
         inquiries,
         saveSiteContent,
         resetSiteContent,
         submitInquiry,
         modifyInquiry,
         removeInquiry,
+        refreshInquiries,
         refreshAll,
+        clearInquiries,
       }}
     >
       <MotionConfig reducedMotion={animEnabled ? "user" : "always"}>

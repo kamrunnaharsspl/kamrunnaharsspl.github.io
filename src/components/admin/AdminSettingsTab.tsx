@@ -9,7 +9,7 @@ import {
 interface AdminSettingsTabProps {
   onSaveSuccess: () => void;
   onErrorToast: (msg: string) => void;
-  onAfterRestore: () => void;
+  onAfterRestore: () => Promise<void> | void;
   onRequestReset: () => void;
 }
 
@@ -22,26 +22,33 @@ export default function AdminSettingsTab({
   const [currentPass, setCurrentPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
+  const [updatingPass, setUpdatingPass] = useState(false);
 
-  const handlePasswordChange = (e: FormEvent) => {
+  const handlePasswordChange = async (e: FormEvent) => {
     e.preventDefault();
+    if (updatingPass) return;
     if (newPass !== confirmPass) {
       onErrorToast("নতুন Password এবং Confirm Password মিলছে না।");
       return;
     }
-    const res = changePassword(currentPass, newPass);
-    if (!res.ok) {
-      onErrorToast(res.error || "Password পরিবর্তন করা যায়নি।");
-      return;
+    setUpdatingPass(true);
+    try {
+      const res = await changePassword(newPass, currentPass);
+      if (!res.ok) {
+        onErrorToast(res.error || "Password পরিবর্তন করা যায়নি।");
+        return;
+      }
+      setCurrentPass("");
+      setNewPass("");
+      setConfirmPass("");
+      onSaveSuccess();
+    } finally {
+      setUpdatingPass(false);
     }
-    setCurrentPass("");
-    setNewPass("");
-    setConfirmPass("");
-    onSaveSuccess();
   };
 
-  const handleDownloadBackup = () => {
-    const json = exportBackupJson();
+  const handleDownloadBackup = async () => {
+    const json = await exportBackupJson();
     const blob = new Blob([json], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -59,14 +66,14 @@ export default function AdminSettingsTab({
     if (!file) return;
     try {
       const text = await file.text();
-      const res = restoreBackupJson(text);
+      const res = await restoreBackupJson(text);
       if (!res.ok) {
         onErrorToast(
           "error" in res && res.error ? res.error : "Restore ব্যর্থ হয়েছে।"
         );
         return;
       }
-      onAfterRestore();
+      await onAfterRestore();
       onSaveSuccess();
     } catch {
       onErrorToast("ফাইল পড়া যায়নি।");
@@ -75,25 +82,24 @@ export default function AdminSettingsTab({
 
   return (
     <div className="space-y-6">
-      {/* Change Password */}
+      {/* Change Password via Supabase Auth */}
       <form
         onSubmit={handlePasswordChange}
         className="bg-[#1C1C1C] border border-white/10 rounded-2xl p-6 space-y-4"
       >
         <div className="flex items-center gap-2.5">
           <KeyRound className="w-5 h-5 text-[var(--site-accent)]" />
-          <h3 className="text-base font-bold text-white">
-            Change Admin Password (Preview)
-          </h3>
+          <h3 className="text-base font-bold text-white">Change Admin Password</h3>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-semibold text-white/75 mb-1.5">
-              বর্তমান Password
+              বর্তমান Password (ঐচ্ছিক)
             </label>
             <input
               type="password"
+              autoComplete="current-password"
               value={currentPass}
               onChange={(e) => setCurrentPass(e.target.value)}
               className="w-full px-4 py-2.5 text-sm bg-[#141414] border border-white/15 rounded-xl text-white"
@@ -105,6 +111,7 @@ export default function AdminSettingsTab({
             </label>
             <input
               type="password"
+              autoComplete="new-password"
               value={newPass}
               onChange={(e) => setNewPass(e.target.value)}
               className="w-full px-4 py-2.5 text-sm bg-[#141414] border border-white/15 rounded-xl text-white"
@@ -116,6 +123,7 @@ export default function AdminSettingsTab({
             </label>
             <input
               type="password"
+              autoComplete="new-password"
               value={confirmPass}
               onChange={(e) => setConfirmPass(e.target.value)}
               className="w-full px-4 py-2.5 text-sm bg-[#141414] border border-white/15 rounded-xl text-white"
@@ -125,9 +133,10 @@ export default function AdminSettingsTab({
 
         <button
           type="submit"
-          className="px-5 py-2.5 text-xs sm:text-sm font-bold text-white bg-[var(--site-accent)] rounded-xl hover:bg-[var(--site-accent-hover)] cursor-pointer"
+          disabled={updatingPass}
+          className="px-5 py-2.5 text-xs sm:text-sm font-bold text-white bg-[var(--site-accent)] rounded-xl hover:bg-[var(--site-accent-hover)] cursor-pointer disabled:opacity-60"
         >
-          Password পরিবর্তন করুন
+          {updatingPass ? "আপডেট হচ্ছে..." : "Password পরিবর্তন করুন"}
         </button>
       </form>
 

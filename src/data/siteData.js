@@ -4,7 +4,7 @@
  * ============================================================================
  * এই একটি ফাইলেই ওয়েবসাইটের সমস্ত টেক্সট, ফ্ল্যাটের তথ্য, ছবি স্লট,
  * WhatsApp নম্বর, Messenger লিংক, বায়ো, কাস্টমাইজেশন এবং সেকশন কনটেন্ট রাখা হয়েছে।
- * Admin Panel (/admin) থেকে করা পরিবর্তনসমূহ localStorage-এ সংরক্ষিত হয়ে
+ * Admin Panel (#/admin) থেকে করা পরিবর্তনসমূহ Supabase-এ সংরক্ষিত হয়ে
  * এই ডিফল্ট ডাটাকে ওভাররাইড করে।
  * ============================================================================
  */
@@ -319,12 +319,12 @@ const siteData = {
     loginKicker: "ADMIN PORTAL",
     loginHeading: "Admin Login",
     loginSubtitle: "পোর্টফোলিও কনটেন্ট এবং ইনকোয়ারি পরিচালনা করতে সাইন ইন করুন।",
-    usernameLabel: "Username",
-    usernamePlaceholder: "Username লিখুন",
-    passwordLabel: "Password",
-    passwordPlaceholder: "Password লিখুন",
+    usernameLabel: "ইমেইল",
+    usernamePlaceholder: "admin@example.com",
+    passwordLabel: "পাসওয়ার্ড",
+    passwordPlaceholder: "পাসওয়ার্ড লিখুন",
     loginButtonLabel: "Login",
-    invalidCredentialsError: "ভুল Username অথবা Password দেওয়া হয়েছে।",
+    invalidCredentialsError: "ইমেইল বা পাসওয়ার্ড ভুল",
     backHomeLabel: "মূল সাইটে ফিরে যান",
     dashboardTitle: "Admin Dashboard",
     saveSuccessMessage: "সংরক্ষিত হয়েছে",

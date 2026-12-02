@@ -13,7 +13,7 @@ import type { InquiryRecord } from "../../data/siteDataContext";
 
 interface AdminInquiriesTabProps {
   inquiries: InquiryRecord[];
-  onUpdateStatus: (id: string, status: InquiryRecord["status"]) => void;
+  onUpdateStatus: (id: string, status: InquiryRecord["status"]) => Promise<void> | void;
   onRequestDelete: (inquiry: InquiryRecord) => void;
 }
 
@@ -23,14 +23,20 @@ function escapeCsvCell(value: string): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-function formatCustomerWhatsApp(mobile: string, name: string, apartmentName: string): string {
+function formatCustomerWhatsApp(mobile: string, name: string, flatName: string): string {
   let digits = String(mobile || "").replace(/\D/g, "");
   if (digits.startsWith("01") && digits.length === 11) {
     digits = `88${digits}`;
   }
-  const msg = `আসসালামু আলাইকুম ${name}, SSPL-এর "${apartmentName}" নিয়ে আপনার Inquiry-এর প্রেক্ষিতে যোগাযোগ করছি।`;
+  const msg = `আসসালামু আলাইকুম ${name}, SSPL-এর "${flatName}" নিয়ে আপনার Inquiry-এর প্রেক্ষিতে যোগাযোগ করছি।`;
   return buildWhatsAppUrl(digits, msg);
 }
+
+const STATUS_LABELS: Record<InquiryRecord["status"], string> = {
+  new: "New",
+  contacted: "Contacted",
+  closed: "Closed",
+};
 
 export default function AdminInquiriesTab({
   inquiries,
@@ -38,32 +44,32 @@ export default function AdminInquiriesTab({
   onRequestDelete,
 }: AdminInquiriesTabProps) {
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"All" | InquiryRecord["status"]>("All");
+  const [statusFilter, setStatusFilter] = useState<"all" | InquiryRecord["status"]>("all");
   const [activeDetail, setActiveDetail] = useState<InquiryRecord | null>(null);
 
   const filtered = inquiries.filter((item) => {
-    const matchesStatus = statusFilter === "All" || item.status === statusFilter;
+    const matchesStatus = statusFilter === "all" || item.status === statusFilter;
     const q = search.trim().toLowerCase();
     const matchesSearch =
       !q ||
       item.name.toLowerCase().includes(q) ||
       item.mobile.toLowerCase().includes(q) ||
       item.address.toLowerCase().includes(q) ||
-      item.apartmentName.toLowerCase().includes(q);
+      (item.flat || "").toLowerCase().includes(q);
     return matchesStatus && matchesSearch;
   });
 
   const handleExportCsv = () => {
-    const headers = ["ID", "Name", "Mobile", "Address", "Apartment", "Message", "Status", "Date"];
+    const headers = ["ID", "Name", "Mobile", "Address", "Flat", "Message", "Status", "Date"];
     const rows = filtered.map((item) => [
       escapeCsvCell(item.id),
       escapeCsvCell(item.name),
       escapeCsvCell(item.mobile),
       escapeCsvCell(item.address),
-      escapeCsvCell(item.apartmentName),
+      escapeCsvCell(item.flat),
       escapeCsvCell(item.message),
-      escapeCsvCell(item.status),
-      escapeCsvCell(new Date(item.createdAt).toLocaleString("en-GB")),
+      escapeCsvCell(STATUS_LABELS[item.status] || item.status),
+      escapeCsvCell(new Date(item.created_at).toLocaleString("en-GB")),
     ]);
     const csvContent = "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -78,9 +84,9 @@ export default function AdminInquiriesTab({
   };
 
   const statusStyles: Record<InquiryRecord["status"], string> = {
-    New: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-    Contacted: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-    Closed: "bg-white/10 text-white/65 border-white/20",
+    new: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+    contacted: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+    closed: "bg-white/10 text-white/65 border-white/20",
   };
 
   return (
@@ -99,7 +105,7 @@ export default function AdminInquiriesTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {(["All", "New", "Contacted", "Closed"] as const).map((status) => (
+          {(["all", "new", "contacted", "closed"] as const).map((status) => (
             <button
               key={status}
               type="button"
@@ -110,7 +116,7 @@ export default function AdminInquiriesTab({
                   : "bg-[#141414] text-white/75 border-white/15 hover:border-white/35"
               }`}
             >
-              {status}
+              {status === "all" ? "All" : STATUS_LABELS[status]}
             </button>
           ))}
 
@@ -150,12 +156,14 @@ export default function AdminInquiriesTab({
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h4 className="text-base font-bold text-white">{item.name}</h4>
                   <span
-                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-md border ${statusStyles[item.status]}`}
+                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-md border ${
+                      statusStyles[item.status] || statusStyles.new
+                    }`}
                   >
-                    {item.status}
+                    {STATUS_LABELS[item.status] || item.status}
                   </span>
                   <span className="text-xs text-white/50 tabular-nums">
-                    {new Date(item.createdAt).toLocaleString("en-GB", {
+                    {new Date(item.created_at).toLocaleString("en-GB", {
                       dateStyle: "medium",
                       timeStyle: "short",
                     })}
@@ -163,10 +171,11 @@ export default function AdminInquiriesTab({
                 </div>
 
                 <p className="text-sm text-white/80 tabular-nums">
-                  {item.mobile} · {item.address}
+                  {item.mobile}
+                  {item.address ? ` · ${item.address}` : ""}
                 </p>
                 <p className="text-xs text-[var(--site-accent)] font-medium">
-                  {item.apartmentName}
+                  {item.flat}
                 </p>
               </div>
 
@@ -179,9 +188,9 @@ export default function AdminInquiriesTab({
                   }
                   className="px-3 py-2 text-xs font-semibold bg-[#141414] border border-white/15 rounded-lg text-white cursor-pointer"
                 >
-                  <option value="New">New</option>
-                  <option value="Contacted">Contacted</option>
-                  <option value="Closed">Closed</option>
+                  <option value="new">New</option>
+                  <option value="contacted">Contacted</option>
+                  <option value="closed">Closed</option>
                 </select>
 
                 <button
@@ -194,7 +203,7 @@ export default function AdminInquiriesTab({
                 </button>
 
                 <a
-                  href={formatCustomerWhatsApp(item.mobile, item.name, item.apartmentName)}
+                  href={formatCustomerWhatsApp(item.mobile, item.name, item.flat)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[var(--site-accent)] rounded-lg hover:bg-[var(--site-accent-hover)] whitespace-nowrap"
@@ -254,12 +263,14 @@ export default function AdminInquiriesTab({
               </div>
               <div>
                 <dt className="text-xs text-white/55">ঠিকানা</dt>
-                <dd className="font-semibold text-white">{activeDetail.address}</dd>
+                <dd className="font-semibold text-white">
+                  {activeDetail.address || "উল্লেখ করা হয়নি"}
+                </dd>
               </div>
               <div>
                 <dt className="text-xs text-white/55">অ্যাপার্টমেন্ট</dt>
                 <dd className="font-semibold text-[var(--site-accent)]">
-                  {activeDetail.apartmentName}
+                  {activeDetail.flat}
                 </dd>
               </div>
               <div>
@@ -271,7 +282,7 @@ export default function AdminInquiriesTab({
               <div>
                 <dt className="text-xs text-white/55">তারিখ ও সময়</dt>
                 <dd className="text-white/75 tabular-nums">
-                  {new Date(activeDetail.createdAt).toLocaleString("en-GB")}
+                  {new Date(activeDetail.created_at).toLocaleString("en-GB")}
                 </dd>
               </div>
             </dl>
@@ -281,7 +292,7 @@ export default function AdminInquiriesTab({
                 href={formatCustomerWhatsApp(
                   activeDetail.mobile,
                   activeDetail.name,
-                  activeDetail.apartmentName
+                  activeDetail.flat
                 )}
                 target="_blank"
                 rel="noopener noreferrer"

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   ArrowLeft,
   Building2,
@@ -29,10 +29,12 @@ import { buildWhatsAppUrl } from "../data/siteData";
 import { useSiteData, type SiteDataType } from "../data/siteDataContext";
 import {
   cloneContent,
+  deleteImage,
   getLockoutRemainingSeconds,
-  isLoggedIn,
+  getSession,
   login,
   logout,
+  onAuthStateChange,
   sanitizeExternalUrl,
   uploadImage,
 } from "../lib/dataService";
@@ -70,12 +72,15 @@ const SIDEBAR_ITEMS: { id: AdminTab; label: string; icon: typeof LayoutDashboard
 export default function AdminPage() {
   const {
     data,
+    contentLoaded,
     inquiries,
     saveSiteContent,
     resetSiteContent,
     modifyInquiry,
     removeInquiry,
+    refreshInquiries,
     refreshAll,
+    clearInquiries,
   } = useSiteData();
   const { adminPage } = data;
 
@@ -90,32 +95,24 @@ export default function AdminPage() {
     };
   }, []);
 
-  // Auth & Lockout State
-  const [authenticated, setAuthenticated] = useState<boolean>(() => isLoggedIn());
-  const [username, setUsername] = useState("");
+  // Supabase Auth & Lockout State
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [loggingIn, setLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState("");
   const [lockoutSeconds, setLockoutSeconds] = useState<number>(() =>
     getLockoutRemainingSeconds()
   );
 
-  useEffect(() => {
-    if (lockoutSeconds <= 0) return;
-    const timer = setInterval(() => {
-      const rem = getLockoutRemainingSeconds();
-      setLockoutSeconds(rem);
-      if (rem <= 0) {
-        setLoginError("");
-      }
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [lockoutSeconds]);
-
   // Dashboard State
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [draft, setDraft] = useState<SiteDataType>(() => cloneContent(data));
+  const [saving, setSaving] = useState(false);
+  const hasSyncedLoadedData = useRef(false);
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(
     null
   );
@@ -134,6 +131,57 @@ export default function AdminPage() {
   // Contact extra social link input
   const [newSocialLabel, setNewSocialLabel] = useState("");
   const [newSocialUrl, setNewSocialUrl] = useState("");
+
+  useEffect(() => {
+    let mounted = true;
+    getSession()
+      .then((session) => {
+        if (!mounted) return;
+        const ok = Boolean(session);
+        setAuthenticated(ok);
+        if (ok) {
+          void refreshInquiries();
+        }
+      })
+      .finally(() => {
+        if (mounted) setAuthChecking(false);
+      });
+
+    const unsubscribe = onAuthStateChange((session: unknown) => {
+      if (!mounted) return;
+      const ok = Boolean(session);
+      setAuthenticated(ok);
+      if (ok) {
+        void refreshInquiries();
+      } else {
+        clearInquiries();
+      }
+    });
+
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [refreshInquiries, clearInquiries]);
+
+  useEffect(() => {
+    if (contentLoaded && !hasSyncedLoadedData.current) {
+      hasSyncedLoadedData.current = true;
+      setDraft(cloneContent(data));
+    }
+  }, [contentLoaded, data]);
+
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const timer = setInterval(() => {
+      const rem = getLockoutRemainingSeconds();
+      setLockoutSeconds(rem);
+      if (rem <= 0) {
+        setLoginError("");
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockoutSeconds]);
 
   const showToast = (type: "success" | "error", text: string) => {
     setToast({ type, text });
@@ -158,35 +206,49 @@ export default function AdminPage() {
     });
   };
 
-  const handleLogin = (e: FormEvent) => {
+  const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
-    const res = login(username, password);
-    if (res.ok) {
-      setLoginError("");
-      setDraft(cloneContent(data));
-      setAuthenticated(true);
-    } else {
-      setLoginError(res.error || adminPage.invalidCredentialsError);
-      if (res.locked && res.remainingSeconds) {
-        setLockoutSeconds(res.remainingSeconds);
+    if (loggingIn || lockoutSeconds > 0) return;
+    setLoggingIn(true);
+    try {
+      const res = await login(email, password);
+      if (res.ok) {
+        setLoginError("");
+        setDraft(cloneContent(data));
+        setAuthenticated(true);
+        void refreshInquiries();
+      } else {
+        setLoginError(res.error || adminPage.invalidCredentialsError);
+        if (res.locked && res.remainingSeconds) {
+          setLockoutSeconds(res.remainingSeconds);
+        }
       }
+    } finally {
+      setLoggingIn(false);
     }
   };
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
+    clearInquiries();
     setAuthenticated(false);
-    setUsername("");
+    setEmail("");
     setPassword("");
     setToast(null);
   };
 
-  const handleSave = () => {
-    const res = saveSiteContent(draft);
-    if (res.ok) {
-      showToast("success", adminPage.saveSuccessMessage);
-    } else {
-      showToast("error", res.error || "সংরক্ষণ করা যায়নি।");
+  const handleSave = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const res = await saveSiteContent(draft);
+      if (res.ok) {
+        showToast("success", adminPage.saveSuccessMessage);
+      } else {
+        showToast("error", res.error || "সংরক্ষণ করা যায়নি।");
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -195,14 +257,15 @@ export default function AdminPage() {
     e.target.value = "";
     if (!file) return;
     try {
-      const dataUrl = await uploadImage(file, 1000, 180 * 1024);
+      const oldUrl = draft.aboutSection.kamrun.avatarImage || "";
+      const publicUrl = await uploadImage(file, oldUrl, 1600, 200 * 1024);
       setDraft((prev) => ({
         ...prev,
         aboutSection: {
           ...prev.aboutSection,
           kamrun: {
             ...prev.aboutSection.kamrun,
-            avatarImage: dataUrl,
+            avatarImage: publicUrl,
             showAvatar: true,
           },
         },
@@ -218,6 +281,10 @@ export default function AdminPage() {
       description:
         "আপনি কি নিশ্চিত প্রোফাইল ছবি/অ্যাভাটার মুছে ফেলতে চান? মুছে ফেললে মূল সাইটে অ্যাভাটার দেখানো হবে না।",
       onConfirm: () => {
+        const oldUrl = draft.aboutSection.kamrun.avatarImage || "";
+        if (oldUrl) {
+          void deleteImage(oldUrl);
+        }
         setDraft((prev) => ({
           ...prev,
           aboutSection: {
@@ -232,6 +299,17 @@ export default function AdminPage() {
       },
     });
   };
+
+  // --------------------------------------------------------------------------
+  // AUTH LOADING / LOGIN VIEW
+  // --------------------------------------------------------------------------
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-[#141414] text-white flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full border-2 border-white/20 border-t-[var(--site-accent)] animate-spin" />
+      </div>
+    );
+  }
 
   // --------------------------------------------------------------------------
   // LOGIN VIEW
@@ -273,18 +351,18 @@ export default function AdminPage() {
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
                   <label
-                    htmlFor="admin-username"
+                    htmlFor="admin-email"
                     className="block text-sm font-semibold text-white/90 mb-1.5"
                   >
                     {adminPage.usernameLabel}
                   </label>
                   <input
-                    id="admin-username"
-                    type="text"
-                    autoComplete="username"
-                    disabled={lockoutSeconds > 0}
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
+                    id="admin-email"
+                    type="email"
+                    autoComplete="email"
+                    disabled={lockoutSeconds > 0 || loggingIn}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
                     placeholder={adminPage.usernamePlaceholder}
                     className="w-full px-4 py-3 text-sm bg-[#141414] border border-white/15 rounded-xl text-white placeholder:text-white/35 focus:border-[var(--site-accent)] transition-colors disabled:opacity-50"
                   />
@@ -302,7 +380,7 @@ export default function AdminPage() {
                       id="admin-password"
                       type={showPassword ? "text" : "password"}
                       autoComplete="current-password"
-                      disabled={lockoutSeconds > 0}
+                      disabled={lockoutSeconds > 0 || loggingIn}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={adminPage.passwordPlaceholder}
@@ -333,10 +411,10 @@ export default function AdminPage() {
 
                 <button
                   type="submit"
-                  disabled={lockoutSeconds > 0}
+                  disabled={lockoutSeconds > 0 || loggingIn}
                   className="w-full px-6 py-3.5 text-sm font-bold text-white bg-[var(--site-accent)] rounded-xl hover:bg-[var(--site-accent-hover)] transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  {adminPage.loginButtonLabel}
+                  {loggingIn ? "লগইন হচ্ছে..." : adminPage.loginButtonLabel}
                 </button>
               </form>
             </div>
@@ -352,7 +430,7 @@ export default function AdminPage() {
   // DASHBOARD VIEW
   // --------------------------------------------------------------------------
   const totalInquiries = inquiries.length;
-  const newInquiries = inquiries.filter((i) => i.status === "New").length;
+  const newInquiries = inquiries.filter((i) => i.status === "new").length;
   const liveWaPreview = buildWhatsAppUrl(
     draft.contactConfig.whatsappNumber,
     draft.contactConfig.defaultWhatsAppMessage
@@ -393,11 +471,12 @@ export default function AdminPage() {
         <div className="flex items-center gap-2 sm:gap-3">
           <button
             type="button"
+            disabled={saving}
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 px-3.5 sm:px-5 py-2 text-xs sm:text-sm font-bold text-white bg-[var(--site-accent)] rounded-xl hover:bg-[var(--site-accent-hover)] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 sm:px-5 py-2 text-xs sm:text-sm font-bold text-white bg-[var(--site-accent)] rounded-xl hover:bg-[var(--site-accent-hover)] transition-colors cursor-pointer disabled:opacity-60"
           >
             <Save className="w-4 h-4" />
-            <span>সংরক্ষণ করুন</span>
+            <span>{saving ? "সংরক্ষণ হচ্ছে..." : "সংরক্ষণ করুন"}</span>
           </button>
 
           <a
@@ -988,7 +1067,8 @@ export default function AdminPage() {
                                   e.target.value = "";
                                   if (!f) return;
                                   try {
-                                    const url = await uploadImage(f, 1600, 200 * 1024);
+                                    const oldUrl = src || "";
+                                    const url = await uploadImage(f, oldUrl, 1600, 200 * 1024);
                                     setDraft((p) => {
                                       const list = [...p.flatSection.apartments];
                                       const imgs = [...(list[aptIdx].images || ["", ""])];
@@ -1020,6 +1100,7 @@ export default function AdminPage() {
                                     title: "ছবি মুছে ফেলুন",
                                     description: `আপনি কি নিশ্চিত "${apt.name}" এর Slot ${slotIdx + 1} ছবিটি মুছে ফেলতে চান?`,
                                     onConfirm: () => {
+                                      void deleteImage(src);
                                       setDraft((p) => {
                                         const list = [...p.flatSection.apartments];
                                         const imgs = [...(list[aptIdx].images || ["", ""])];
@@ -1057,17 +1138,26 @@ export default function AdminPage() {
           {activeTab === "inquiries" && (
             <AdminInquiriesTab
               inquiries={inquiries}
-              onUpdateStatus={(id, status) => {
-                modifyInquiry(id, { status });
-                showToast("success", adminPage.saveSuccessMessage);
+              onUpdateStatus={async (id, status) => {
+                const res = await modifyInquiry(id, status);
+                if (res.ok) {
+                  showToast("success", adminPage.saveSuccessMessage);
+                } else {
+                  showToast("error", res.error || "আপডেট করা যায়নি।");
+                }
               }}
               onRequestDelete={(inq) =>
                 openConfirm({
                   title: "Inquiry মুছে ফেলুন",
                   description: `আপনি কি নিশ্চিত "${inq.name}"-এর Inquiry টি মুছে ফেলতে চান?`,
                   onConfirm: () => {
-                    removeInquiry(inq.id);
-                    showToast("success", adminPage.saveSuccessMessage);
+                    void removeInquiry(inq.id).then((res) => {
+                      if (res.ok) {
+                        showToast("success", adminPage.saveSuccessMessage);
+                      } else {
+                        showToast("error", res.error || "মুছে ফেলা যায়নি।");
+                      }
+                    });
                   },
                 })
               }
@@ -1079,11 +1169,9 @@ export default function AdminPage() {
             <AdminSettingsTab
               onSaveSuccess={() => showToast("success", adminPage.saveSuccessMessage)}
               onErrorToast={(msg) => showToast("error", msg)}
-              onAfterRestore={() => {
-                refreshAll();
-                setTimeout(() => {
-                  window.location.reload();
-                }, 250);
+              onAfterRestore={async () => {
+                hasSyncedLoadedData.current = false;
+                await refreshAll();
               }}
               onRequestReset={() =>
                 openConfirm({
@@ -1091,8 +1179,15 @@ export default function AdminPage() {
                   description:
                     "আপনি কি নিশ্চিত সমস্ত পরিবর্তন মুছে src/data/siteData.js এর ডিফল্ট তথ্যে ফিরে যেতে চান?",
                   onConfirm: () => {
-                    resetSiteContent();
-                    window.location.reload();
+                    void resetSiteContent().then((res) => {
+                      if (res.ok) {
+                        hasSyncedLoadedData.current = false;
+                        void refreshAll();
+                        showToast("success", adminPage.saveSuccessMessage);
+                      } else {
+                        showToast("error", res.error || "রিসেট করা যায়নি।");
+                      }
+                    });
                   },
                 })
               }

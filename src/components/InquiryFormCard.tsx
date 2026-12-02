@@ -23,6 +23,7 @@ export default function InquiryFormCard({
   );
   const [message, setMessage] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
   const [submittedUrl, setSubmittedUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -35,45 +36,70 @@ export default function InquiryFormCard({
 
   const validate = () => {
     const nextErrors: Record<string, string> = {};
-    if (!name.trim()) {
+    const trimmedName = name.trim();
+    const trimmedMobile = mobile.trim();
+    const trimmedAddress = address.trim();
+    const trimmedMessage = message.trim();
+
+    if (!trimmedName) {
       nextErrors.name = inquiryForm.validation.nameRequired;
+    } else if (trimmedName.length > 100) {
+      nextErrors.name = "নাম সর্বোচ্চ ১০০ অক্ষরের মধ্যে হতে হবে।";
     }
 
-    const cleanDigits = mobile.replace(/[\s\-+]/g, "");
-    if (!cleanDigits) {
+    if (!trimmedMobile) {
       nextErrors.mobile = inquiryForm.validation.mobileRequired;
-    } else if (!/^(88)?01[3-9]\d{8}$/.test(cleanDigits)) {
+    } else if (!/^\d+$/.test(trimmedMobile)) {
+      nextErrors.mobile = "মোবাইল নম্বরে শুধুমাত্র সংখ্যা (0-9) ব্যবহার করুন।";
+    } else if (trimmedMobile.length < 10 || trimmedMobile.length > 20) {
       nextErrors.mobile = inquiryForm.validation.mobileInvalid;
     }
 
-    if (!address.trim()) {
+    if (!trimmedAddress) {
       nextErrors.address = inquiryForm.validation.addressRequired;
+    } else if (trimmedAddress.length > 300) {
+      nextErrors.address = "ঠিকানা সর্বোচ্চ ৩০০ অক্ষরের মধ্যে হতে হবে।";
+    }
+
+    if (trimmedMessage.length > 1000) {
+      nextErrors.message = "বার্তা সর্বোচ্চ ১০০০ অক্ষরের মধ্যে হতে হবে।";
     }
 
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!validate()) return;
+    if (submitting || !validate()) return;
 
     const chosenFlat = flatName || defaultApartmentName;
+    const cleanName = name.trim();
+    const cleanMobile = mobile.trim();
+    const cleanAddress = address.trim();
+    const cleanMessage = message.trim();
 
-    submitInquiry({
-      name: name.trim(),
-      mobile: mobile.trim(),
-      address: address.trim(),
-      apartmentName: chosenFlat,
-      message: message.trim(),
-    });
+    setSubmitting(true);
+    try {
+      await submitInquiry({
+        name: cleanName,
+        mobile: cleanMobile,
+        address: cleanAddress,
+        flat: chosenFlat,
+        message: cleanMessage,
+      });
+    } catch {
+      // Proceed to WhatsApp even if saving inquiry fails
+    } finally {
+      setSubmitting(false);
+    }
 
     const compiledText = inquiryForm.messageTemplate({
-      name: name.trim(),
-      mobile: mobile.trim(),
-      address: address.trim(),
+      name: cleanName,
+      mobile: cleanMobile,
+      address: cleanAddress,
       flatName: chosenFlat,
-      message: message.trim(),
+      message: cleanMessage,
     });
 
     const waUrl = buildWhatsAppUrl(contactConfig.whatsappNumber, compiledText);
@@ -148,6 +174,7 @@ export default function InquiryFormCard({
           <input
             id="inquiry-name"
             type="text"
+            maxLength={100}
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder={inquiryForm.fields.namePlaceholder}
@@ -168,9 +195,10 @@ export default function InquiryFormCard({
           <input
             id="inquiry-mobile"
             type="tel"
-            inputMode="tel"
+            inputMode="numeric"
+            maxLength={20}
             value={mobile}
-            onChange={(e) => setMobile(e.target.value)}
+            onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))}
             placeholder={inquiryForm.fields.mobilePlaceholder}
             className="w-full px-4 py-3 text-sm sm:text-base bg-[#141414] border border-white/15 rounded-xl text-white placeholder:text-white/35 focus:border-[var(--site-accent)] transition-colors tabular-nums"
           />
@@ -191,6 +219,7 @@ export default function InquiryFormCard({
           <input
             id="inquiry-address"
             type="text"
+            maxLength={300}
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             placeholder={inquiryForm.fields.addressPlaceholder}
@@ -243,16 +272,21 @@ export default function InquiryFormCard({
         <textarea
           id="inquiry-message"
           rows={3}
+          maxLength={1000}
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           placeholder={inquiryForm.fields.messagePlaceholder}
           className="w-full px-4 py-3 text-sm sm:text-base bg-[#141414] border border-white/15 rounded-xl text-white placeholder:text-white/35 focus:border-[var(--site-accent)] transition-colors resize-y"
         />
+        {errors.message && (
+          <p className="mt-1 text-xs font-medium text-[#FF8A5B]">{errors.message}</p>
+        )}
       </div>
 
       <button
         type="submit"
-        className="w-full inline-flex items-center justify-center gap-2 px-6 py-4 text-sm sm:text-base font-bold text-white bg-[var(--site-accent)] rounded-xl hover:bg-[var(--site-accent-hover)] transition-colors cursor-pointer"
+        disabled={submitting}
+        className="w-full inline-flex items-center justify-center gap-2 px-6 py-4 text-sm sm:text-base font-bold text-white bg-[var(--site-accent)] rounded-xl hover:bg-[var(--site-accent-hover)] transition-colors cursor-pointer disabled:opacity-60"
       >
         <MessageCircle className="w-4 h-4" aria-hidden="true" />
         <span>{inquiryForm.submitLabel}</span>
